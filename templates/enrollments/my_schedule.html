@@ -67,37 +67,55 @@
 <p class="text-muted">尚未選課，加選後會在這裡顯示週課表。</p>
 {% endif %}
 <h5 class="mt-4 mb-2">課程明細</h5>
-<table class="table table-striped">
-    <thead>
-        <tr><th>課程</th><th>學分</th><th>教師</th><th>學期</th><th>時段</th><th>地點</th><th>操作</th></tr>
+<div class="table-responsive">
+<table class="table table-striped align-middle">
+    <thead class="table-light">
+        <tr>
+            <th scope="col">課程</th>
+            <th scope="col" class="text-center text-nowrap">學分</th>
+            <th scope="col" class="text-nowrap">教師</th>
+            <th scope="col" class="text-nowrap">學期</th>
+            <th scope="col" class="text-nowrap">時段／地點</th>
+            <th scope="col" class="text-center text-nowrap">操作</th>
+        </tr>
     </thead>
     <tbody>
     {% for e in enrollments %}
         <tr>
-            <td>{{ e.section.course.code }} {{ e.section.course.name }}</td>
-            <td>{{ e.section.course.credits }}</td>
-            <td>{{ e.section.teacher.username|default:"-" }}</td>
-            <td>{{ e.section.semester.name }}</td>
+            <td>
+                <div class="fw-semibold">{{ e.section.course.code }} {{ e.section.course.name }}</div>
+            </td>
+            <td class="text-center">{{ e.section.course.credits }}</td>
+            <td class="text-nowrap">
+                {% if e.section.teacher %}
+                    {{ e.section.teacher.get_full_name|default:e.section.teacher.username }}
+                {% else %}
+                    <span class="text-muted">未指派</span>
+                {% endif %}
+            </td>
+            <td class="text-nowrap">{{ e.section.semester.name }}</td>
             <td>
                 {% for ts in e.section.timeslots.all %}
-                    {{ ts.weekday_label }} {{ ts.start_time }}-{{ ts.end_time }}<br>
+                    <div class="d-flex flex-wrap align-items-center gap-2{% if not forloop.last %} mb-1{% endif %}">
+                        <span class="badge text-bg-light border text-nowrap">{{ ts.weekday_label }}</span>
+                        <span class="font-monospace small text-nowrap">{{ ts.start_time|time:"H:i" }}–{{ ts.end_time|time:"H:i" }}</span>
+                        <span class="small text-muted text-nowrap">{{ ts.location|default:"-" }}</span>
+                    </div>
+                {% empty %}
+                    <span class="small text-muted">未排定</span>
                 {% endfor %}
             </td>
-            <td>
-                {% for ts in e.section.timeslots.all %}
-                    {{ ts.location|default:"-" }}<br>
-                {% endfor %}
-            </td>
-            <td>
+            <td class="text-center text-nowrap">
                 <form action="{% url 'drop' e.id %}" method="post">
                     {% csrf_token %}
-                    <button class="btn btn-danger btn-sm">退選</button>
+                    <button class="btn btn-outline-danger btn-sm">退選</button>
                 </form>
             </td>
         </tr>
     {% empty %}
-        <tr><td colspan="7">尚未選課</td></tr>
+        <tr><td colspan="6" class="text-muted">尚未選課</td></tr>
     {% endfor %}
     </tbody>
 </table>
+</div>
 {% endblock %}

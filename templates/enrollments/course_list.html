@@ -39,42 +39,52 @@
 </p>
 <div class="table-responsive">
 <table class="table table-striped align-middle">
-    <thead>
-        <tr><th>課程</th><th>學分</th><th>教師</th><th>時段</th><th>地點</th><th>名額</th><th>操作</th></tr>
+    <thead class="table-light">
+        <tr>
+            <th scope="col">課程</th>
+            <th scope="col" class="text-center text-nowrap">學分</th>
+            <th scope="col" class="text-nowrap">教師</th>
+            <th scope="col" class="text-nowrap">時段／地點</th>
+            <th scope="col" class="text-center text-nowrap">名額</th>
+            <th scope="col" class="text-center text-nowrap">操作</th>
+        </tr>
     </thead>
     <tbody>
     {% for section in sections %}
         <tr>
             <td>
-                <div>{{ section.course.code }} {{ section.course.name }}</div>
+                <div class="fw-semibold">{{ section.course.code }} {{ section.course.name }}</div>
                 {% if section.course.description %}
-                    <div class="small text-muted">{{ section.course.description }}</div>
+                    <div class="small text-muted mt-1">{{ section.course.description }}</div>
                 {% endif %}
             </td>
-            <td>{{ section.course.credits }}</td>
-            <td>
+            <td class="text-center">{{ section.course.credits }}</td>
+            <td class="text-nowrap">
                 {% if section.teacher %}
                     {{ section.teacher.get_full_name|default:section.teacher.username }}
-                {% else %}-{% endif %}
+                {% else %}
+                    <span class="text-muted">未指派</span>
+                {% endif %}
             </td>
             <td>
                 {% for ts in section.timeslots.all %}
-                    {{ ts.weekday_label }} {{ ts.start_time }}-{{ ts.end_time }}<br>
+                    <div class="d-flex flex-wrap align-items-center gap-2{% if not forloop.last %} mb-1{% endif %}">
+                        <span class="badge text-bg-light border text-nowrap">{{ ts.weekday_label }}</span>
+                        <span class="font-monospace small text-nowrap">{{ ts.start_time|time:"H:i" }}–{{ ts.end_time|time:"H:i" }}</span>
+                        <span class="small text-muted text-nowrap">{{ ts.location|default:"-" }}</span>
+                    </div>
+                {% empty %}
+                    <span class="small text-muted">未排定</span>
                 {% endfor %}
             </td>
-            <td>
-                {% for ts in section.timeslots.all %}
-                    {{ ts.location|default:"-" }}<br>
-                {% endfor %}
-            </td>
-            <td>{{ section.enrolled_count }}/{{ section.capacity }}</td>
-            <td>
+            <td class="text-center text-nowrap">{{ section.enrolled_count }}/{{ section.capacity }}</td>
+            <td class="text-center text-nowrap">
                 {% if section.id in enrolled_section_ids %}
-                    <span class="text-success">已選</span>
+                    <span class="badge text-bg-success">已選</span>
                 {% elif section.id in dropped_section_ids %}
-                    <span class="text-muted">已退選</span>
+                    <span class="badge text-bg-secondary">已退選</span>
                 {% elif section.enrolled_count >= section.capacity %}
-                    <span class="text-danger">已滿</span>
+                    <span class="badge text-bg-danger">已滿</span>
                 {% else %}
                     <form action="{% url 'enroll' section.id %}" method="post">
                         {% csrf_token %}
@@ -84,7 +94,7 @@
             </td>
         </tr>
     {% empty %}
-        <tr><td colspan="7" class="text-muted">
+        <tr><td colspan="6" class="text-muted">
             {% if has_filters %}找不到符合條件的課程，請調整關鍵字或系所。{% else %}目前無可選課程{% endif %}
         </td></tr>
     {% endfor %}
