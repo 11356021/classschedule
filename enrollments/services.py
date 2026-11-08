@@ -10,19 +10,40 @@ def times_overlap(ts1_start, ts1_end, ts2_start, ts2_end):
     return ts1_start < ts2_end and ts2_start < ts1_end
 
 
+def get_enrolled_slots(student):
+    """回傳學生已選課程的 (時段, 課程) 清單，供批次檢查衝堂使用。"""
+    enrolled_sections = (
+        Section.objects.filter(
+            enrollments__student=student,
+            enrollments__status=Enrollment.Status.ENROLLED,
+        )
+        .select_related("course")
+        .prefetch_related("timeslots")
+        .distinct()
+    )
+    return [
+        (slot, enrolled_section)
+        for enrolled_section in enrolled_sections
+        for slot in enrolled_section.timeslots.all()
+    ]
+
+
+def find_conflict(section, enrolled_slots):
+    """回傳第一個與 section 衝堂的已選課程，沒有衝突時回傳 None。"""
+    for slot in section.timeslots.all():
+        for enrolled_slot, enrolled_section in enrolled_slots:
+            if slot.weekday == enrolled_slot.weekday and times_overlap(
+                slot.start_time,
+                slot.end_time,
+                enrolled_slot.start_time,
+                enrolled_slot.end_time,
+            ):
+                return enrolled_section
+    return None
+
+
 def has_time_conflict(student, section):
-    # get all enrolled sections' timeslots for this student
-    enrolled_sections = Section.objects.filter(
-        enrollments__student=student,
-        enrollments__status=Enrollment.Status.ENROLLED,
-    ).distinct()
-    new_slots = TimeSlot.objects.filter(section=section)
-    for es in enrolled_sections:
-        for es_slot in TimeSlot.objects.filter(section=es):
-            for ns in new_slots:
-                if es_slot.weekday == ns.weekday and times_overlap(es_slot.start_time, es_slot.end_time, ns.start_time, ns.end_time):
-                    return True
-    return False
+    return find_conflict(section, get_enrolled_slots(student)) is not None
 
 
 def would_exceed_credit_limit(student, section):
@@ -53,8 +74,9 @@ def enroll_student(student, section):
         return False, "您曾退選此課程，不得重新加選。"
     if not is_enrollment_open(section):
         return False, "目前非加選期間，無法加選。"
-    if has_time_conflict(student, section):
-        return False, "與已選課程時段衝堂。"
+    conflict = find_conflict(section, get_enrolled_slots(student))
+    if conflict:
+        return False, f"與「{conflict.course.code} {conflict.course.name}」時段衝堂。"
     if would_exceed_credit_limit(student, section):
         return False, "超過學分上限。"
     count_enrolled = Enrollment.objects.filter(section=section, status=Enrollment.Status.ENROLLED).count()

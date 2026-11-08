@@ -17,8 +17,8 @@ Course-selection demo (Traditional Chinese UI) on Django 6.1 + SQLite. No README
 - `config/` project config: settings/urls/wsgi/asgi, `DJANGO_SETTINGS_MODULE=config.settings`.
 - `accounts/`: `Profile` (OneToOne to built-in `User`; roles STUDENT/TEACHER/ADMIN; `credit_limit` default 18), plus registration (`/accounts/register/`) and profile (`/accounts/profile/`) pages. Profiles are created on demand via `accounts.services.get_or_create_profile`; nothing guarantees `user.profile` exists.
 - `courses/`: `Semester`, `Course` (code/name/credits/department/`description`) -> `Section` -> `TimeSlot` catalog. Admin-only; `views.py` is a stub.
-- `enrollments/`: all public web code — `urls.py`, `views.py`, `services.py`, `Enrollment`; history page at `/history/`; `course_list` supports `q`/`department`/`semester` filters; `my_schedule` builds a 7-day grid via `build_week_grid`.
-- `templates/`: project-level dir (`TEMPLATES.DIRS`); every page extends `templates/base.html`. UI text is zh-Hant, Bootstrap via CDN. Site-styled auth pages live in `templates/registration/` and override the admin fallbacks.
+- `enrollments/`: all public web code — `urls.py`, `views.py`, `services.py`, `Enrollment`; history page at `/history/`; `course_list` supports `q`/`department`/`semester` filters and marks sections that would time-conflict or exceed the credit limit (disabled button plus reason); `my_schedule` builds a 7-day grid via `build_week_grid`.
+- `templates/`: project-level dir (`TEMPLATES.DIRS`); every page extends `templates/base.html`, which loads Bootstrap via CDN and holds the site-wide navy theme (CSS variable overrides + `.app-navbar`). UI text is zh-Hant. Site-styled auth pages live in `templates/registration/` and override the admin fallbacks.
 
 ## Enrollment rules
 - Business rules live in `enrollments/services.py`; views just call `enroll_student` / `drop_student`, which return `(ok, message)`. Put new rules there, not in views; user-facing messages are zh-Hant.
@@ -38,5 +38,5 @@ Course-selection demo (Traditional Chinese UI) on Django 6.1 + SQLite. No README
 
 ## Data / git gotchas
 - `courses/management/commands/seed_demo.py` seeds an active `115-1` semester (window = now -7d to now +30d), 18 courses (with zh-Hant descriptions) and time slots, and 11 teacher accounts with unusable passwords (TEACHER profiles). Some courses share time slots on purpose so conflict checking can be exercised. It is idempotent, and rerunning it refreshes the window. The committed `db.sqlite3` already contains this data.
-- No `.gitignore`: `__pycache__/*.pyc` (25 tracked files) and `db.sqlite3` are committed. Don't `git add -A`; don't delete or rewrite `db.sqlite3`.
-- `accounts/tests.py`, `courses/tests.py`, and `enrollments/tests.py` cover registration/profile, password change/reset, seed idempotency, course search/filter, course descriptions, the weekly grid, and all enrollment rules/views (42 tests). Run the full suite before finishing changes.
+- `.gitignore` ignores `__pycache__/`, `*.pyc`, and `.venv/`; `db.sqlite3` is intentionally committed. Don't `git add -A`; don't delete or rewrite `db.sqlite3`.
+- `accounts/tests.py`, `courses/tests.py`, and `enrollments/tests.py` cover registration/profile, password change/reset, seed idempotency, course search/filter, course descriptions, the weekly grid, conflict/credit-limit hints in `course_list`, and all enrollment rules/views (45 tests). Run the full suite before finishing changes.

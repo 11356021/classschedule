@@ -115,6 +115,7 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         ok, msg = enroll_student(self.user, conflicting)
         self.assertFalse(ok)
         self.assertIn("衝堂", msg)
+        self.assertIn("CS101", msg)
 
     def test_non_overlapping_time_is_allowed(self):
         self.assertTrue(enroll_student(self.user, self.section)[0])
@@ -258,6 +259,48 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
 
         self.assertEqual(len(response.context["sections"]), 0)
         self.assertContains(response, "找不到符合條件的課程")
+
+    def test_course_list_marks_time_conflict(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+        conflicting = self.make_course_section(code="CS102")
+        TimeSlot.objects.create(
+            section=conflicting,
+            weekday=1,
+            start_time=time(9, 30),
+            end_time=time(10, 30),
+        )
+
+        response = self.client.get(reverse("course_list"))
+
+        blocked = next(s for s in response.context["sections"] if s.id == conflicting.id)
+        self.assertEqual(blocked.block_reason, "時段衝堂")
+        self.assertContains(response, "與 CS101 程式設計 衝突")
+        self.assertNotContains(response, reverse("enroll", args=[conflicting.id]))
+
+    def test_course_list_marks_credit_limit_overflow(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        self.profile.credit_limit = 3
+        self.profile.save()
+        enroll_student(self.user, self.section)
+        extra = self.make_course_section(code="CS102")
+
+        response = self.client.get(reverse("course_list"))
+
+        blocked = next(s for s in response.context["sections"] if s.id == extra.id)
+        self.assertEqual(blocked.block_reason, "超過上限")
+        self.assertContains(response, "加選後 6/3 學分")
+        self.assertNotContains(response, reverse("enroll", args=[extra.id]))
+
+    def test_course_list_shows_credit_summary(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+
+        response = self.client.get(reverse("course_list"))
+
+        self.assertEqual(response.context["current_credits"], 3)
+        self.assertEqual(response.context["credit_limit"], 18)
+        self.assertContains(response, "目前 3/18 學分")
 
     def test_dropped_section_shows_no_enroll_button(self):
         self.client.login(username="student1", password="Ntub-11356021!")

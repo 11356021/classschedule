@@ -1,12 +1,17 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 
-from accounts.services import get_or_create_profile
+from accounts.services import get_credit_limit, get_or_create_profile
 from courses.models import Section, Semester, TimeSlot
 from enrollments.models import Enrollment
-from enrollments.services import enroll_student, drop_student
+from enrollments.services import (
+    drop_student,
+    enroll_student,
+    find_conflict,
+    get_enrolled_slots,
+)
 
 WEEKDAYS = list(TimeSlot.WEEKDAY_LABELS.items())
 
@@ -83,6 +88,38 @@ def course_list(request):
     dropped_section_ids = {
         section_id for section_id, status in statuses if status == Enrollment.Status.DROPPED
     }
+    sections = list(sections)
+    current_credits = (
+        Enrollment.objects.filter(
+            student=request.user, status=Enrollment.Status.ENROLLED
+        ).aggregate(total=Sum("section__course__credits"))["total"]
+        or 0
+    )
+    credit_limit = get_credit_limit(request.user)
+    enrolled_slots = get_enrolled_slots(request.user)
+    available_count = 0
+    for section in sections:
+        section.block_reason = ""
+        section.block_detail = ""
+        if (
+            section.id in enrolled_section_ids
+            or section.id in dropped_section_ids
+            or section.enrolled_count >= section.capacity
+        ):
+            continue
+        conflict = find_conflict(section, enrolled_slots)
+        if conflict:
+            section.block_reason = "時段衝堂"
+            section.block_detail = (
+                f"與 {conflict.course.code} {conflict.course.name} 衝突"
+            )
+            continue
+        new_total = current_credits + section.course.credits
+        if new_total > credit_limit:
+            section.block_reason = "超過上限"
+            section.block_detail = f"加選後 {new_total}/{credit_limit} 學分"
+            continue
+        available_count += 1
     return render(request, "enrollments/course_list.html", {
         "semesters": semesters,
         "semester": semester,
@@ -93,6 +130,9 @@ def course_list(request):
         "has_filters": bool(keyword or department),
         "enrolled_section_ids": enrolled_section_ids,
         "dropped_section_ids": dropped_section_ids,
+        "current_credits": current_credits,
+        "credit_limit": credit_limit,
+        "available_count": available_count,
     })
 
 

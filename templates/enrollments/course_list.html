@@ -36,9 +36,11 @@
     共 {{ sections|length }} 門課程
     {% if keyword %}· 關鍵字「{{ keyword }}」{% endif %}
     {% if selected_department %}· 系所「{{ selected_department }}」{% endif %}
+    · 目前 {{ current_credits }}/{{ credit_limit }} 學分
+    · {{ available_count }} 門可加選
 </p>
 <div class="table-responsive">
-<table class="table table-striped align-middle">
+<table class="table table-striped align-middle" style="min-width: 760px;">
     <thead class="table-light">
         <tr>
             <th scope="col">課程</th>
@@ -78,13 +80,18 @@
                 {% endfor %}
             </td>
             <td class="text-center text-nowrap">{{ section.enrolled_count }}/{{ section.capacity }}</td>
-            <td class="text-center text-nowrap">
+            <td class="text-center">
                 {% if section.id in enrolled_section_ids %}
                     <span class="badge text-bg-success">已選</span>
                 {% elif section.id in dropped_section_ids %}
                     <span class="badge text-bg-secondary">已退選</span>
                 {% elif section.enrolled_count >= section.capacity %}
                     <span class="badge text-bg-danger">已滿</span>
+                {% elif section.block_reason %}
+                    <div class="d-grid gap-1">
+                        <button class="btn btn-secondary btn-sm" disabled>{{ section.block_reason }}</button>
+                        <span class="small text-danger">{{ section.block_detail }}</span>
+                    </div>
                 {% else %}
                     <form action="{% url 'enroll' section.id %}" method="post">
                         {% csrf_token %}

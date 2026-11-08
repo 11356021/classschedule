@@ -122,6 +122,15 @@ STATIC_URL = 'static/'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/accounts/login/'
 
+# Map Django message levels to Bootstrap alert classes (ERROR -> alert-danger).
+MESSAGE_TAGS = {
+    'debug': 'secondary',
+    'info': 'info',
+    'success': 'success',
+    'warning': 'warning',
+    'error': 'danger',
+}
+
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
