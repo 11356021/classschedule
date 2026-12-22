@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from accounts.models import Profile
 from courses.models import Course, Section, Semester, TimeSlot
-from enrollments.models import Enrollment
+from enrollments.models import Enrollment, Notice
 from enrollments.services import drop_student, enroll_student, is_enrollment_open
 
 User = get_user_model()
@@ -81,10 +81,10 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
 
         ok, msg = enroll_student(self.user, self.section)
 
-        self.assertFalse(ok)
-        self.assertIn("不得重新加選", msg)
+        self.assertTrue(ok, msg)
         enrollment.refresh_from_db()
-        self.assertEqual(enrollment.status, Enrollment.Status.DROPPED)
+        self.assertEqual(enrollment.status, Enrollment.Status.ENROLLED)
+        self.assertIsNone(enrollment.dropped_at)
         self.assertEqual(Enrollment.objects.filter(student=self.user, section=self.section).count(), 1)
 
     def test_inactive_semester_blocks_enrollment(self):
@@ -92,7 +92,7 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         self.semester.save()
         ok, msg = enroll_student(self.user, self.section)
         self.assertFalse(ok)
-        self.assertIn("非加選期間", msg)
+        self.assertIn("選課時間", msg)
 
     def test_enrollment_window_is_enforced(self):
         now = timezone.now()
@@ -144,8 +144,11 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         other = self.make_student("student2")
         self.assertTrue(enroll_student(self.user, self.section)[0])
         ok, msg = enroll_student(other, self.section)
-        self.assertFalse(ok)
-        self.assertIn("名額已滿", msg)
+        self.assertTrue(ok)
+        self.assertIn("候補", msg)
+        enrollment = Enrollment.objects.get(student=other, section=self.section)
+        self.assertEqual(enrollment.status, Enrollment.Status.WAITLISTED)
+        self.assertIsNotNone(enrollment.waitlisted_at)
 
     def test_dropped_enrollment_does_not_occupy_capacity(self):
         self.section.capacity = 1
@@ -157,6 +160,8 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         other = self.make_student("student2")
         ok, msg = enroll_student(other, self.section)
         self.assertTrue(ok, msg)
+        other_enrollment = Enrollment.objects.get(student=other, section=self.section)
+        self.assertEqual(other_enrollment.status, Enrollment.Status.ENROLLED)
 
     def test_drop_requires_open_enrollment_window(self):
         enroll_student(self.user, self.section)
@@ -167,7 +172,7 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         ok, msg = drop_student(self.user, enrollment)
 
         self.assertFalse(ok)
-        self.assertIn("非加退選期間", msg)
+        self.assertIn("選課/退選時間", msg)
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.status, Enrollment.Status.ENROLLED)
 
@@ -187,6 +192,94 @@ class EnrollmentServiceTests(EnrollmentTestDataMixin, TestCase):
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.status, Enrollment.Status.DROPPED)
         self.assertIsNotNone(enrollment.dropped_at)
+
+    def test_waitlist_promotes_on_drop(self):
+        self.section.capacity = 1
+        self.section.save()
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+        other = self.make_student("student2")
+        ok, msg = enroll_student(other, self.section)
+        self.assertTrue(ok)
+        self.assertEqual(Enrollment.objects.get(student=other, section=self.section).status, Enrollment.Status.WAITLISTED)
+
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        ok, msg = drop_student(self.user, enrollment)
+        self.assertTrue(ok)
+        promoted = Enrollment.objects.get(student=other, section=self.section)
+        self.assertEqual(promoted.status, Enrollment.Status.ENROLLED)
+        self.assertIsNone(promoted.waitlisted_at)
+        self.assertIsNone(promoted.dropped_at)
+
+    def test_waitlist_promotion_skips_conflicting_student(self):
+        self.section.capacity = 1
+        self.section.save()
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+
+        # student2 waitlists for full section, but also enrolled in conflicting section
+        other = self.make_student("student2")
+        conflict_section = self.make_section(code="CS102")
+        TimeSlot.objects.create(section=conflict_section, weekday=1, start_time=time(9, 0), end_time=time(10, 0), location="A102")
+        self.assertTrue(enroll_student(other, conflict_section)[0])
+        ok, _ = enroll_student(other, self.section)
+        self.assertTrue(ok)
+        self.assertEqual(Enrollment.objects.get(student=other, section=self.section).status, Enrollment.Status.WAITLISTED)
+
+        # student3 also waitlists (later)
+        third = self.make_student("student3")
+        ok, _ = enroll_student(third, self.section)
+        self.assertTrue(ok)
+
+        # drop original -> should skip student2 (conflict) and promote student3
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        drop_student(self.user, enrollment)
+
+        self.assertEqual(Enrollment.objects.get(student=other, section=self.section).status, Enrollment.Status.WAITLISTED)
+        self.assertEqual(Enrollment.objects.get(student=third, section=self.section).status, Enrollment.Status.ENROLLED)
+
+    def test_waitlist_does_not_count_as_enrolled_credits(self):
+        self.profile.credit_limit = 3
+        self.profile.save()
+        full = self.section
+        full.capacity = 1
+        full.save()
+        holder = self.make_student("holder")
+        self.assertTrue(enroll_student(holder, full)[0])
+        ok, _ = enroll_student(self.user, full)
+        self.assertTrue(ok)
+        self.assertEqual(Enrollment.objects.get(student=self.user, section=full).status, Enrollment.Status.WAITLISTED)
+
+        # can still enroll another course because waitlist doesn't consume credits
+        other = self.make_section(code="CS102", credits=3)
+        TimeSlot.objects.create(section=other, weekday=2, start_time=time(9, 0), end_time=time(10, 0), location="B101")
+        ok, msg = enroll_student(self.user, other)
+        self.assertTrue(ok, msg)
+        self.assertEqual(Enrollment.objects.get(student=self.user, section=other).status, Enrollment.Status.ENROLLED)
+
+    def test_cancel_waitlist(self):
+        self.section.capacity = 1
+        self.section.save()
+        holder = self.make_student("holder")
+        self.assertTrue(enroll_student(holder, self.section)[0])
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        self.assertEqual(enrollment.status, Enrollment.Status.WAITLISTED)
+
+        ok, msg = drop_student(self.user, enrollment)
+        self.assertTrue(ok)
+        self.assertIn("取消候補", msg)
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.DROPPED)
+        self.assertIsNone(enrollment.waitlisted_at)
+
+    def test_cannot_waitlist_twice(self):
+        self.section.capacity = 1
+        self.section.save()
+        holder = self.make_student("holder")
+        self.assertTrue(enroll_student(holder, self.section)[0])
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+        ok, msg = enroll_student(self.user, self.section)
+        self.assertFalse(ok)
+        self.assertIn("候補名單", msg)
 
 
 class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
@@ -275,7 +368,8 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
 
         blocked = next(s for s in response.context["sections"] if s.id == conflicting.id)
         self.assertEqual(blocked.block_reason, "時段衝堂")
-        self.assertContains(response, "與 CS101 程式設計 衝突")
+        self.assertContains(response, "CS101")
+        self.assertContains(response, "衝堂")
         self.assertNotContains(response, reverse("enroll", args=[conflicting.id]))
 
     def test_course_list_marks_credit_limit_overflow(self):
@@ -300,7 +394,7 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
 
         self.assertEqual(response.context["current_credits"], 3)
         self.assertEqual(response.context["credit_limit"], 18)
-        self.assertContains(response, "目前 3/18 學分")
+        self.assertContains(response, "3/18")
 
     def test_dropped_section_shows_no_enroll_button(self):
         self.client.login(username="student1", password="Ntub-11356021!")
@@ -310,8 +404,8 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
 
         response = self.client.get(reverse("course_list"))
 
-        self.assertContains(response, "已退選")
-        self.assertNotContains(response, reverse("enroll", args=[self.section.id]))
+        self.assertContains(response, "加選")
+        self.assertContains(response, reverse("enroll", args=[self.section.id]))
 
     def test_reenroll_via_view_is_rejected(self):
         self.client.login(username="student1", password="Ntub-11356021!")
@@ -323,7 +417,9 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
             reverse("enroll", args=[self.section.id]), follow=True
         )
 
-        self.assertContains(response, "不得重新加選")
+        self.assertContains(response, "加選成功")
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ENROLLED)
         self.assertEqual(
             Enrollment.objects.filter(student=self.user, section=self.section).count(), 1
         )
@@ -385,3 +481,178 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
         self.assertContains(response, "已退選")
         self.assertContains(response, self.course.code)
         self.assertEqual(response.context["dropped_count"], 1)
+
+
+class NoticeServiceTests(EnrollmentTestDataMixin, TestCase):
+    def test_waitlist_and_normal_enrollment_do_not_create_notices(self):
+        self.section.capacity = 1
+        self.section.save()
+        other = self.make_student("student2")
+
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+        self.assertTrue(enroll_student(other, self.section)[0])
+
+        self.assertEqual(Notice.objects.count(), 0)
+
+    def test_promotion_creates_notice_for_promoted_student(self):
+        self.section.capacity = 1
+        self.section.save()
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+        other = self.make_student("student2")
+        self.assertTrue(enroll_student(other, self.section)[0])
+
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        self.assertTrue(drop_student(self.user, enrollment)[0])
+
+        notice = Notice.objects.get(student=other)
+        self.assertEqual(notice.kind, Notice.Kind.PROMOTED)
+        self.assertEqual(notice.section, self.section)
+        self.assertFalse(notice.is_read)
+        self.assertIn("CS101", notice.message)
+        self.assertIn("遞補成功", notice.message)
+        self.assertEqual(Notice.objects.filter(student=self.user).count(), 0)
+
+    def test_promotion_notifies_skipped_conflicting_student(self):
+        self.section.capacity = 1
+        self.section.save()
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+
+        other = self.make_student("student2")
+        conflict_section = self.make_section(code="CS102")
+        TimeSlot.objects.create(
+            section=conflict_section, weekday=1, start_time=time(9, 0), end_time=time(10, 0)
+        )
+        self.assertTrue(enroll_student(other, conflict_section)[0])
+        self.assertTrue(enroll_student(other, self.section)[0])
+
+        third = self.make_student("student3")
+        self.assertTrue(enroll_student(third, self.section)[0])
+
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        self.assertTrue(drop_student(self.user, enrollment)[0])
+
+        skipped = Notice.objects.get(student=other)
+        self.assertEqual(skipped.kind, Notice.Kind.SKIPPED_CONFLICT)
+        self.assertIn("CS101", skipped.message)
+        self.assertIn("衝堂", skipped.message)
+        promoted = Notice.objects.get(student=third)
+        self.assertEqual(promoted.kind, Notice.Kind.PROMOTED)
+
+    def test_promotion_notifies_skipped_credit_limit_student(self):
+        self.section.capacity = 1
+        self.section.save()
+        holder = self.make_student("holder")
+        self.assertTrue(enroll_student(holder, self.section)[0])
+
+        other = self.make_student("student2")
+        Profile.objects.filter(user=other).update(credit_limit=3)
+        full = self.make_section(code="CS102", credits=3)
+        TimeSlot.objects.create(
+            section=full, weekday=2, start_time=time(9, 0), end_time=time(10, 0)
+        )
+        self.assertTrue(enroll_student(other, full)[0])
+        self.assertTrue(enroll_student(other, self.section)[0])
+
+        enrollment = Enrollment.objects.get(student=holder, section=self.section)
+        self.assertTrue(drop_student(holder, enrollment)[0])
+
+        notice = Notice.objects.get(student=other)
+        self.assertEqual(notice.kind, Notice.Kind.SKIPPED_CREDITS)
+        self.assertIn("學分上限", notice.message)
+        self.assertEqual(
+            Enrollment.objects.get(student=other, section=self.section).status,
+            Enrollment.Status.WAITLISTED,
+        )
+
+    def test_cancel_waitlist_creates_no_notices(self):
+        self.section.capacity = 1
+        self.section.save()
+        holder = self.make_student("holder")
+        self.assertTrue(enroll_student(holder, self.section)[0])
+        self.assertTrue(enroll_student(self.user, self.section)[0])
+
+        enrollment = Enrollment.objects.get(student=self.user, section=self.section)
+        self.assertTrue(drop_student(self.user, enrollment)[0])
+
+        self.assertEqual(Notice.objects.count(), 0)
+
+
+class NoticeViewTests(EnrollmentTestDataMixin, TestCase):
+    def make_notice(self, student, **kwargs):
+        return Notice.objects.create(
+            student=student,
+            section=self.section,
+            kind=Notice.Kind.PROMOTED,
+            message="「CS101 程式設計」已遞補成功，請至「我的課表」確認。",
+            **kwargs,
+        )
+
+    def test_notices_requires_login(self):
+        response = self.client.get(reverse("notices"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response.url)
+
+    def test_notices_page_lists_notices_and_unread_badge(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        notice = self.make_notice(self.user)
+
+        response = self.client.get(reverse("notices"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "enrollments/notices.html")
+        self.assertEqual(response.context["unread_count"], 1)
+        self.assertContains(response, "未讀 1 則")
+        self.assertContains(response, "遞補成功")
+        self.assertContains(response, 'name="notice_id" value="' + str(notice.id) + '"')
+        self.assertContains(response, '<span class="badge text-bg-warning">1</span>')
+
+    def test_notices_page_shows_empty_message(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+
+        response = self.client.get(reverse("notices"))
+
+        self.assertEqual(response.context["unread_count"], 0)
+        self.assertContains(response, "目前沒有通知")
+
+    def test_mark_single_notice_read(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        notice = self.make_notice(self.user)
+
+        response = self.client.post(reverse("notices"), {"notice_id": notice.id})
+
+        self.assertRedirects(response, reverse("notices"))
+        notice.refresh_from_db()
+        self.assertTrue(notice.is_read)
+        self.assertEqual(self.client.get(reverse("notices")).context["unread_count"], 0)
+
+    def test_cannot_mark_another_students_notice_read(self):
+        other = self.make_student("student2")
+        notice = self.make_notice(other)
+        self.client.login(username="student1", password="Ntub-11356021!")
+
+        self.client.post(reverse("notices"), {"notice_id": notice.id})
+
+        notice.refresh_from_db()
+        self.assertFalse(notice.is_read)
+
+    def test_mark_all_notices_read(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        self.make_notice(self.user)
+        read_notice = self.make_notice(self.user, is_read=True)
+
+        response = self.client.post(reverse("notices"), {"mark_all": "1"})
+
+        self.assertRedirects(response, reverse("notices"))
+        self.assertEqual(Notice.objects.filter(student=self.user, is_read=False).count(), 0)
+        read_notice.refresh_from_db()
+        self.assertTrue(read_notice.is_read)
+
+    def test_get_does_not_mark_notices_read(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        notice = self.make_notice(self.user)
+
+        self.client.get(reverse("notices"))
+
+        notice.refresh_from_db()
+        self.assertFalse(notice.is_read)

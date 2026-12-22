@@ -116,6 +116,10 @@
             border-color: #9db4d3;
             box-shadow: 0 0 0 .2rem rgba(43, 79, 129, .15);
         }
+        .form-text ul {
+            margin-bottom: 0;
+            padding-left: 1.25rem;
+        }
 
         .table-striped {
             --bs-table-striped-bg: rgba(43, 79, 129, .035);
@@ -141,6 +145,7 @@
             <a class="nav-link" href="{% url 'my_schedule' %}">我的課表</a>
             {% if user.is_authenticated %}
                 <a class="nav-link" href="{% url 'enrollment_history' %}">加退選紀錄</a>
+                <a class="nav-link" href="{% url 'notices' %}">通知{% if unread_notices_count %} <span class="badge text-bg-warning">{{ unread_notices_count }}</span>{% endif %}</a>
                 <a class="nav-link" href="{% url 'profile' %}">個人資料</a>
             {% endif %}
             {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">管理後台</a>{% endif %}

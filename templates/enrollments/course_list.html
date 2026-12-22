@@ -14,7 +14,7 @@
         <div class="col-12 col-md-4">
             <label class="form-label small mb-1" for="q">關鍵字</label>
             <input id="q" type="search" name="q" value="{{ keyword }}" class="form-control"
-                   placeholder="課程名稱、代碼、教師或介紹">
+                   placeholder="課名/代碼、教師、介紹">
         </div>
         <div class="col-12 col-md-3">
             <label class="form-label small mb-1" for="department">系所</label>
@@ -36,7 +36,7 @@
     共 {{ sections|length }} 門課程
     {% if keyword %}· 關鍵字「{{ keyword }}」{% endif %}
     {% if selected_department %}· 系所「{{ selected_department }}」{% endif %}
-    · 目前 {{ current_credits }}/{{ credit_limit }} 學分
+    · 已選 {{ current_credits }}/{{ credit_limit }} 學分
     · {{ available_count }} 門可加選
 </p>
 <div class="table-responsive">
@@ -47,7 +47,7 @@
             <th scope="col" class="text-center text-nowrap">學分</th>
             <th scope="col" class="text-nowrap">教師</th>
             <th scope="col" class="text-nowrap">時段／地點</th>
-            <th scope="col" class="text-center text-nowrap">名額</th>
+            <th scope="col" class="text-center text-nowrap">人數</th>
             <th scope="col" class="text-center text-nowrap">操作</th>
         </tr>
     </thead>
@@ -65,7 +65,7 @@
                 {% if section.teacher %}
                     {{ section.teacher.get_full_name|default:section.teacher.username }}
                 {% else %}
-                    <span class="text-muted">未指派</span>
+                    <span class="text-muted">未指定</span>
                 {% endif %}
             </td>
             <td>
@@ -76,22 +76,31 @@
                         <span class="small text-muted text-nowrap">{{ ts.location|default:"-" }}</span>
                     </div>
                 {% empty %}
-                    <span class="small text-muted">未排定</span>
+                    <span class="small text-muted">未指定</span>
                 {% endfor %}
             </td>
-            <td class="text-center text-nowrap">{{ section.enrolled_count }}/{{ section.capacity }}</td>
+            <td class="text-center text-nowrap">
+                {{ section.enrolled_count }}/{{ section.capacity }}
+                {% if section.waitlisted_count %}
+                    <div class="small text-muted">候補 {{ section.waitlisted_count }}</div>
+                {% endif %}
+            </td>
             <td class="text-center">
                 {% if section.id in enrolled_section_ids %}
                     <span class="badge text-bg-success">已選</span>
-                {% elif section.id in dropped_section_ids %}
-                    <span class="badge text-bg-secondary">已退選</span>
-                {% elif section.enrolled_count >= section.capacity %}
-                    <span class="badge text-bg-danger">已滿</span>
+                {% elif section.id in waitlisted_section_ids %}
+                    <span class="badge text-bg-warning">候補中</span>
                 {% elif section.block_reason %}
                     <div class="d-grid gap-1">
                         <button class="btn btn-secondary btn-sm" disabled>{{ section.block_reason }}</button>
                         <span class="small text-danger">{{ section.block_detail }}</span>
                     </div>
+                {% elif section.is_full %}
+                    <form action="{% url 'enroll' section.id %}" method="post" class="d-grid gap-1">
+                        {% csrf_token %}
+                        <button class="btn btn-outline-warning btn-sm">候補</button>
+                        <span class="small text-muted">名額已滿，將列入候補</span>
+                    </form>
                 {% else %}
                     <form action="{% url 'enroll' section.id %}" method="post">
                         {% csrf_token %}
@@ -102,7 +111,7 @@
         </tr>
     {% empty %}
         <tr><td colspan="6" class="text-muted">
-            {% if has_filters %}找不到符合條件的課程，請調整關鍵字或系所。{% else %}目前無可選課程{% endif %}
+            {% if has_filters %}找不到符合條件的課程，請調整關鍵字或系所。{% else %}此學期尚無可選課程{% endif %}
         </td></tr>
     {% endfor %}
     </tbody>

@@ -64,7 +64,7 @@
     </table>
 </div>
 {% else %}
-<p class="text-muted">尚未選課，加選後會在這裡顯示週課表。</p>
+<p class="text-muted">尚未選課，選課後會在這裡顯示週課表。</p>
 {% endif %}
 <h5 class="mt-4 mb-2">課程明細</h5>
 <div class="table-responsive">
@@ -90,7 +90,7 @@
                 {% if e.section.teacher %}
                     {{ e.section.teacher.get_full_name|default:e.section.teacher.username }}
                 {% else %}
-                    <span class="text-muted">未指派</span>
+                    <span class="text-muted">未指定</span>
                 {% endif %}
             </td>
             <td class="text-nowrap">{{ e.section.semester.name }}</td>
@@ -102,7 +102,7 @@
                         <span class="small text-muted text-nowrap">{{ ts.location|default:"-" }}</span>
                     </div>
                 {% empty %}
-                    <span class="small text-muted">未排定</span>
+                    <span class="small text-muted">未指定</span>
                 {% endfor %}
             </td>
             <td class="text-center text-nowrap">
@@ -118,4 +118,41 @@
     </tbody>
 </table>
 </div>
+
+{% if waitlisted %}
+<h5 class="mt-4 mb-2">候補中</h5>
+<div class="table-responsive">
+<table class="table table-striped align-middle">
+    <thead class="table-light">
+        <tr>
+            <th scope="col">課程</th>
+            <th scope="col" class="text-center text-nowrap">學分</th>
+            <th scope="col" class="text-nowrap">教師</th>
+            <th scope="col" class="text-nowrap">學期</th>
+            <th scope="col" class="text-nowrap">候補時間</th>
+            <th scope="col" class="text-center text-nowrap">操作</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for e in waitlisted %}
+        <tr>
+            <td><div class="fw-semibold">{{ e.section.course.code }} {{ e.section.course.name }}</div></td>
+            <td class="text-center">{{ e.section.course.credits }}</td>
+            <td class="text-nowrap">
+                {% if e.section.teacher %}{{ e.section.teacher.get_full_name|default:e.section.teacher.username }}{% else %}<span class="text-muted">未指定</span>{% endif %}
+            </td>
+            <td class="text-nowrap">{{ e.section.semester.name }}</td>
+            <td class="text-nowrap">{{ e.waitlisted_at|date:"Y-m-d H:i" }}</td>
+            <td class="text-center text-nowrap">
+                <form action="{% url 'drop' e.id %}" method="post">
+                    {% csrf_token %}
+                    <button class="btn btn-outline-secondary btn-sm">取消候補</button>
+                </form>
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% endif %}
 {% endblock %}

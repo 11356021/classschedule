@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from accounts.services import get_credit_limit, get_or_create_profile
 from courses.models import Section, Semester, TimeSlot
-from enrollments.models import Enrollment
+from enrollments.models import Enrollment, Notice
 from enrollments.services import (
     drop_student,
     enroll_student,
@@ -56,7 +56,11 @@ def course_list(request):
             enrolled_count=Count(
                 "enrollments",
                 filter=Q(enrollments__status=Enrollment.Status.ENROLLED),
-            )
+            ),
+            waitlisted_count=Count(
+                "enrollments",
+                filter=Q(enrollments__status=Enrollment.Status.WAITLISTED),
+            ),
         )
         .order_by("course__code")
         if semester
@@ -85,6 +89,9 @@ def course_list(request):
     enrolled_section_ids = {
         section_id for section_id, status in statuses if status == Enrollment.Status.ENROLLED
     }
+    waitlisted_section_ids = {
+        section_id for section_id, status in statuses if status == Enrollment.Status.WAITLISTED
+    }
     dropped_section_ids = {
         section_id for section_id, status in statuses if status == Enrollment.Status.DROPPED
     }
@@ -101,17 +108,17 @@ def course_list(request):
     for section in sections:
         section.block_reason = ""
         section.block_detail = ""
-        if (
-            section.id in enrolled_section_ids
-            or section.id in dropped_section_ids
-            or section.enrolled_count >= section.capacity
-        ):
+        section.is_full = section.enrolled_count >= section.capacity
+        if section.id in enrolled_section_ids or section.id in waitlisted_section_ids:
+            continue
+        # 額滿時一律可候補，衝堂／學分上限留待遞補時檢查
+        if section.is_full:
             continue
         conflict = find_conflict(section, enrolled_slots)
         if conflict:
             section.block_reason = "時段衝堂"
             section.block_detail = (
-                f"與 {conflict.course.code} {conflict.course.name} 衝突"
+                f"與 {conflict.course.code} {conflict.course.name} 衝堂"
             )
             continue
         new_total = current_credits + section.course.credits
@@ -129,6 +136,7 @@ def course_list(request):
         "selected_department": department,
         "has_filters": bool(keyword or department),
         "enrolled_section_ids": enrolled_section_ids,
+        "waitlisted_section_ids": waitlisted_section_ids,
         "dropped_section_ids": dropped_section_ids,
         "current_credits": current_credits,
         "credit_limit": credit_limit,
@@ -170,10 +178,17 @@ def my_schedule(request):
         .prefetch_related("section__timeslots")
         .order_by("section__course__code")
     )
+    waitlisted = list(
+        Enrollment.objects.filter(student=request.user, status=Enrollment.Status.WAITLISTED)
+        .select_related("section__course", "section__semester", "section__teacher")
+        .prefetch_related("section__timeslots")
+        .order_by("waitlisted_at", "id")
+    )
     total_credits = sum(enrollment.section.course.credits for enrollment in enrollments)
     credit_limit = get_or_create_profile(request.user).credit_limit
     return render(request, "enrollments/my_schedule.html", {
         "enrollments": enrollments,
+        "waitlisted": waitlisted,
         "course_count": len(enrollments),
         "total_credits": total_credits,
         "credit_limit": credit_limit,
@@ -194,5 +209,36 @@ def enrollment_history(request):
     return render(request, "enrollments/history.html", {
         "enrollments": enrollments,
         "enrolled_count": enrollments.filter(status=Enrollment.Status.ENROLLED).count(),
+        "waitlisted_count": enrollments.filter(status=Enrollment.Status.WAITLISTED).count(),
         "dropped_count": enrollments.filter(status=Enrollment.Status.DROPPED).count(),
+    })
+
+
+@login_required
+def notices(request):
+    if request.method == "POST":
+        if request.POST.get("mark_all"):
+            updated = Notice.objects.filter(
+                student=request.user, is_read=False
+            ).update(is_read=True)
+            if updated:
+                messages.success(request, "已將所有通知標記為已讀。")
+        else:
+            notice_id = request.POST.get("notice_id", "")
+            if notice_id.isdigit():
+                updated = Notice.objects.filter(
+                    pk=notice_id, student=request.user, is_read=False
+                ).update(is_read=True)
+                if updated:
+                    messages.success(request, "已標記為已讀。")
+        return redirect("notices")
+
+    items = list(
+        Notice.objects.filter(student=request.user)
+        .select_related("section__course")
+    )
+    unread_count = sum(1 for notice in items if not notice.is_read)
+    return render(request, "enrollments/notices.html", {
+        "notices": items,
+        "unread_count": unread_count,
     })
