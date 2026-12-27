@@ -27,8 +27,14 @@
         </div></div>
     </div>
 </div>
+<div class="d-flex flex-wrap gap-2 mb-3 no-print">
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'my_schedule_ics' %}">下載日曆 (.ics)</a>
+    <button class="btn btn-outline-secondary btn-sm" type="button" onclick="window.print()">列印課表</button>
+</div>
 <h5 class="mt-4 mb-2">週課表</h5>
-{% if grid %}
+{% if not enrollments %}
+<p class="text-muted">尚未選課，選課後會在這裡顯示週課表。</p>
+{% endif %}
 <div class="table-responsive">
     <table class="table table-bordered align-middle text-center">
         <thead class="table-light">
@@ -63,9 +69,6 @@
         </tbody>
     </table>
 </div>
-{% else %}
-<p class="text-muted">尚未選課，選課後會在這裡顯示週課表。</p>
-{% endif %}
 <h5 class="mt-4 mb-2">課程明細</h5>
 <div class="table-responsive">
 <table class="table table-striped align-middle">

@@ -134,6 +134,14 @@
         .card {
             border-color: var(--bs-border-color);
         }
+
+        @media print {
+            .app-navbar, .no-print { display: none !important; }
+            body { background: #fff; }
+            .container { max-width: none; }
+            .table-responsive { overflow: visible; }
+            table { font-size: 12px; }
+        }
     </style>
 </head>
 <body>

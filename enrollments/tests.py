@@ -9,6 +9,7 @@ from accounts.models import Profile
 from courses.models import Course, Section, Semester, TimeSlot
 from enrollments.models import Enrollment, Notice
 from enrollments.services import drop_student, enroll_student, is_enrollment_open
+from enrollments.views import DEFAULT_PERIODS
 
 User = get_user_model()
 
@@ -453,11 +454,16 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
         response = self.client.get(reverse("my_schedule"))
 
         grid = response.context["grid"]
-        self.assertEqual(len(grid), 1)
-        self.assertEqual(len(grid[0]["cells"]), 7)
-        monday = grid[0]["cells"][0]
-        self.assertEqual(len(monday), 1)
-        self.assertEqual(monday[0]["enrollment"].section.course.code, "CS101")
+        self.assertGreaterEqual(len(grid), len(DEFAULT_PERIODS))
+        for row in grid:
+            self.assertEqual(len(row["cells"]), 7)
+        monday_entries = [
+            entry
+            for row in grid
+            for entry in row["cells"][0]
+        ]
+        self.assertEqual(len(monday_entries), 1)
+        self.assertEqual(monday_entries[0]["enrollment"].section.course.code, "CS101")
         self.assertContains(response, "週一")
         self.assertContains(response, "CS101")
 
@@ -466,8 +472,81 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
 
         response = self.client.get(reverse("my_schedule"))
 
-        self.assertEqual(response.context["grid"], [])
+        grid = response.context["grid"]
+        self.assertEqual(len(grid), len(DEFAULT_PERIODS))
+        self.assertTrue(all(not cell for row in grid for cell in row["cells"]))
         self.assertContains(response, "尚未選課")
+
+    def test_my_schedule_ics_requires_login(self):
+        response = self.client.get(reverse("my_schedule_ics"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response.url)
+
+    def test_my_schedule_ics_exports_enrolled_slots(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+        other = self.make_course_section(code="CS102")
+        TimeSlot.objects.create(section=other, weekday=3, start_time=time(13, 10), end_time=time(15, 0))
+        waitlist_only = self.make_course_section(code="CS103")
+        waitlist_only.capacity = 1
+        waitlist_only.save()
+        enroll_student(self.make_student("student2"), waitlist_only)
+        enroll_student(self.user, waitlist_only)  # WAITLISTED, not in ICS
+
+        response = self.client.get(reverse("my_schedule_ics"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/calendar", response["Content-Type"])
+        self.assertIn("attachment", response["Content-Disposition"])
+        body = response.content.decode()
+        self.assertIn("BEGIN:VCALENDAR", body)
+        self.assertIn("BEGIN:VTIMEZONE", body)
+        self.assertIn("TZID:Asia/Taipei", body)
+        self.assertIn("SUMMARY:CS101 程式設計", body)
+        self.assertIn("LOCATION:A101", body)
+        self.assertIn("DTSTART;TZID=Asia/Taipei:", body)
+        self.assertIn("DTEND;TZID=Asia/Taipei:", body)
+        self.assertNotIn("CS102", body)
+        self.assertNotIn("CS103", body)
+
+    def test_course_list_plan_preview_marks_conflicts_and_credits(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        extra = self.make_course_section(code="CS102")
+        TimeSlot.objects.create(section=extra, weekday=1, start_time=time(9, 30), end_time=time(10, 30))
+        self.profile.credit_limit = 3
+        self.profile.save()
+
+        response = self.client.get(reverse("course_list"), {"plan": [self.section.id, extra.id]})
+
+        self.assertEqual(response.status_code, 200)
+        items = {item["section"].id: item for item in response.context["plan_items"]}
+        self.assertFalse(items[self.section.id]["conflict"])
+        self.assertFalse(items[self.section.id]["over_credit"])
+        self.assertEqual(items[self.section.id]["status"], "可加選")
+        self.assertEqual(items[extra.id]["status"], "時段衝堂")
+        self.assertEqual(response.context["plan_total_credits"], 3)
+        self.assertContains(response, "預選課表")
+        self.assertContains(response, "時段衝堂")
+        self.assertGreaterEqual(len(response.context["plan_grid"]), len(DEFAULT_PERIODS))
+
+    def test_plan_enroll_redirect_keeps_remaining_plan_ids(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        extra = self.make_course_section(code="CS102")
+
+        response = self.client.post(
+            reverse("enroll", args=[self.section.id]),
+            {"plan": [str(self.section.id), str(extra.id)]},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse("course_list") + f"?plan={extra.id}",
+        )
+        self.assertEqual(
+            Enrollment.objects.get(student=self.user, section=self.section).status,
+            Enrollment.Status.ENROLLED,
+        )
 
     def test_history_lists_dropped_enrollments(self):
         self.client.login(username="student1", password="Ntub-11356021!")
