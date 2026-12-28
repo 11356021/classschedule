@@ -1,6 +1,8 @@
 from datetime import time, timedelta
+from io import StringIO
 
 from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -735,3 +737,48 @@ class NoticeViewTests(EnrollmentTestDataMixin, TestCase):
 
         notice.refresh_from_db()
         self.assertFalse(notice.is_read)
+
+
+class SimulateWaitlistCommandTests(TestCase):
+    def setUp(self):
+        now = timezone.now()
+        self.semester = Semester.objects.create(
+            name="115-1",
+            is_active=True,
+            enroll_start=now - timedelta(days=1),
+            enroll_end=now + timedelta(days=1),
+        )
+        for code, name in [("IM101", "程式設計（一）"), ("BA101", "管理學")]:
+            course = Course.objects.create(code=code, name=name, credits=3)
+            Section.objects.create(course=course, semester=self.semester)
+
+    def test_simulate_waitlist_fills_courses_and_is_idempotent(self):
+        call_command("simulate_waitlist", stdout=StringIO())
+
+        for code in ("IM101", "BA101"):
+            section = Section.objects.get(course__code=code)
+            self.assertEqual(section.capacity, 5)
+            self.assertEqual(
+                Enrollment.objects.filter(
+                    section=section, status=Enrollment.Status.ENROLLED
+                ).count(),
+                5,
+            )
+            self.assertEqual(
+                Enrollment.objects.filter(
+                    section=section, status=Enrollment.Status.WAITLISTED
+                ).count(),
+                2,
+            )
+
+        call_command("simulate_waitlist", stdout=StringIO())
+        self.assertEqual(
+            Enrollment.objects.filter(status=Enrollment.Status.ENROLLED).count(), 10
+        )
+        self.assertEqual(
+            Enrollment.objects.filter(status=Enrollment.Status.WAITLISTED).count(), 4
+        )
+
+    def test_simulate_waitlist_rejects_unknown_course(self):
+        with self.assertRaises(CommandError):
+            call_command("simulate_waitlist", codes=["NOPE"], stdout=StringIO())

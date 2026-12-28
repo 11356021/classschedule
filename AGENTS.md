@@ -5,12 +5,13 @@ Course-selection demo (Traditional Chinese UI) on Django 6.1 + SQLite. No README
 ## Commands (use the venv interpreter)
 - Run: `.venv/Scripts/python.exe manage.py runserver`
 - Check: `.venv/Scripts/python.exe manage.py check`
-- All tests: `.venv/Scripts/python.exe manage.py test` (64 tests, ~2 min — raise the command timeout; iterate with a single test)
+- All tests: `.venv/Scripts/python.exe manage.py test` (70 tests, ~2.5 min — raise the command timeout; iterate with a single test)
 - One test: `.venv/Scripts/python.exe manage.py test enrollments.tests.ClassName.test_method`
 - Migrations: `.venv/Scripts/python.exe manage.py makemigrations` / `migrate`
 - Admin/shell: `.venv/Scripts/python.exe manage.py createsuperuser` / `shell`
 - Deps: `uv add <pkg>` updates `pyproject.toml`, `uv.lock`, and `.venv`
 - Seed demo data: `.venv/Scripts/python.exe manage.py seed_demo` (idempotent; refreshes the enroll window)
+- Simulate full courses + waitlist: `.venv/Scripts/python.exe manage.py simulate_waitlist` (default codes `IM101 BA101`, `--capacity 5`, `--waitlist 2`; creates `sim01`+ accounts with password `demo12345`)
 - Bare `python` on PATH is Python 3.13 + Django 4.1.4, not the project env (3.14.8 + Django 6.1.2); its `check` output differs. Always use `.venv`.
 
 ## Layout
@@ -43,4 +44,4 @@ Course-selection demo (Traditional Chinese UI) on Django 6.1 + SQLite. No README
 ## Data / git gotchas
 - `courses/management/commands/seed_demo.py` seeds an active `115-1` semester (window = now -7d to now +30d), 18 courses (with zh-Hant descriptions) and time slots, and 11 teacher accounts with unusable passwords (TEACHER profiles). Some courses share time slots on purpose so conflict checking can be exercised. It is idempotent, and rerunning it refreshes the window. The committed `db.sqlite3` already contains this data (migrated through `enrollments.0003_add_notices`).
 - `.gitignore` ignores `__pycache__/`, `*.pyc`, and `.venv/`; `db.sqlite3` is intentionally committed. Don't `git add -A`; don't delete or rewrite `db.sqlite3`.
-- Tests in `accounts/tests.py`, `courses/tests.py`, `enrollments/tests.py` (64 total) build their own fixtures; the committed `db.sqlite3` seed data is not used by the test DB. Run the full suite before finishing changes.
+- Tests in `accounts/tests.py`, `courses/tests.py`, `enrollments/tests.py` (70 total) build their own fixtures; the committed `db.sqlite3` seed data is not used by the test DB. Run the full suite before finishing changes.
