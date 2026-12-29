@@ -1,4 +1,4 @@
-from datetime import time, timedelta
+from datetime import date, time, timedelta
 from io import StringIO
 
 from django.contrib.auth import get_user_model
@@ -510,6 +510,69 @@ class EnrollmentViewTests(EnrollmentTestDataMixin, TestCase):
         self.assertIn("DTEND;TZID=Asia/Taipei:", body)
         self.assertNotIn("CS102", body)
         self.assertNotIn("CS103", body)
+
+    def test_my_schedule_ics_repeats_weekly_across_semester(self):
+        self.semester.start_date = date(2026, 9, 14)  # 週一
+        self.semester.end_date = date(2027, 1, 17)  # 18 週後的週日
+        self.semester.save()
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+
+        response = self.client.get(reverse("my_schedule_ics"))
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertEqual(body.count("BEGIN:VEVENT"), 1)
+        self.assertIn("DTSTART;TZID=Asia/Taipei:20260914T090000", body)
+        self.assertIn("DTEND;TZID=Asia/Taipei:20260914T100000", body)
+        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=18", body)
+
+    def test_my_schedule_ics_aligns_first_occurrence_to_weekday(self):
+        self.semester.start_date = date(2026, 9, 16)  # 週三開學
+        self.semester.end_date = date(2026, 9, 22)  # 下週二結束
+        self.semester.save()
+        friday = self.make_course_section(code="CS104")
+        TimeSlot.objects.create(
+            section=friday,
+            weekday=5,
+            start_time=time(13, 10),
+            end_time=time(15, 0),
+            location="B202",
+        )
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)  # 週一 09:00-10:00
+        enroll_student(self.user, friday)
+
+        body = self.client.get(reverse("my_schedule_ics")).content.decode()
+
+        self.assertEqual(body.count("BEGIN:VEVENT"), 2)
+        self.assertIn("DTSTART;TZID=Asia/Taipei:20260921T090000", body)
+        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=1", body)
+        self.assertIn("DTSTART;TZID=Asia/Taipei:20260918T131000", body)
+        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=FR;COUNT=1", body)
+
+    def test_my_schedule_ics_skips_slots_without_occurrence_in_range(self):
+        self.semester.start_date = date(2026, 9, 15)  # 週二
+        self.semester.end_date = date(2026, 9, 20)  # 週日（區間內無週一）
+        self.semester.save()
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+
+        body = self.client.get(reverse("my_schedule_ics")).content.decode()
+
+        self.assertIn("BEGIN:VCALENDAR", body)
+        self.assertNotIn("BEGIN:VEVENT", body)
+
+    def test_my_schedule_ics_defaults_to_eighteen_weeks_when_dates_missing(self):
+        self.client.login(username="student1", password="Ntub-11356021!")
+        enroll_student(self.user, self.section)
+        today = timezone.localdate()
+        monday = today - timedelta(days=today.weekday())
+
+        body = self.client.get(reverse("my_schedule_ics")).content.decode()
+
+        self.assertIn(f"DTSTART;TZID=Asia/Taipei:{monday:%Y%m%d}T090000", body)
+        self.assertIn("RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=18", body)
 
     def test_course_list_plan_preview_marks_conflicts_and_credits(self):
         self.client.login(username="student1", password="Ntub-11356021!")

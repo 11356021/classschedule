@@ -334,16 +334,29 @@ def my_schedule(request):
     })
 
 
+RRULE_BYDAY = {
+    1: "MO", 2: "TU", 3: "WE", 4: "TH", 5: "FR", 6: "SA", 7: "SU",
+}
+DEFAULT_SEMESTER_WEEKS = 18
+
+
+def _ics_semester_range(semester, today):
+    start_date = semester.start_date or (today - timedelta(days=today.weekday()))
+    end_date = semester.end_date
+    if end_date is None or end_date < start_date:
+        end_date = start_date + timedelta(weeks=DEFAULT_SEMESTER_WEEKS) - timedelta(days=1)
+    return start_date, end_date
+
+
 @login_required
 def my_schedule_ics(request):
     enrollments = (
         Enrollment.objects.filter(student=request.user, status=Enrollment.Status.ENROLLED)
-        .select_related("section__course")
+        .select_related("section__course", "section__semester")
         .prefetch_related("section__timeslots")
         .order_by("section__course__code")
     )
     today = timezone.localdate()
-    monday = today - timedelta(days=today.weekday())
     stamp = timezone.now().strftime("%Y%m%dT%H%M%SZ")
     lines = [
         "BEGIN:VCALENDAR",
@@ -363,16 +376,24 @@ def my_schedule_ics(request):
         "END:VTIMEZONE",
     ]
     for enrollment in enrollments:
-        course = enrollment.section.course
-        for slot in enrollment.section.timeslots.all():
-            day = monday + timedelta(days=slot.weekday - 1)
-            date_str = day.strftime("%Y%m%d")
+        section = enrollment.section
+        course = section.course
+        start_date, end_date = _ics_semester_range(section.semester, today)
+        for slot in section.timeslots.all():
+            first_date = start_date + timedelta(
+                days=(slot.weekday - 1 - start_date.weekday()) % 7
+            )
+            if first_date > end_date:
+                continue
+            count = (end_date - first_date).days // 7 + 1
+            date_str = first_date.strftime("%Y%m%d")
             lines.extend([
                 "BEGIN:VEVENT",
-                f"UID:enrollment-{enrollment.id}-slot-{slot.id}-{date_str}@classschedule.local",
+                f"UID:enrollment-{enrollment.id}-slot-{slot.id}@classschedule.local",
                 f"DTSTAMP:{stamp}",
                 f"DTSTART;TZID=Asia/Taipei:{date_str}T{slot.start_time.strftime('%H%M00')}",
                 f"DTEND;TZID=Asia/Taipei:{date_str}T{slot.end_time.strftime('%H%M00')}",
+                f"RRULE:FREQ=WEEKLY;BYDAY={RRULE_BYDAY[slot.weekday]};COUNT={count}",
                 f"SUMMARY:{_ics_escape(f'{course.code} {course.name}')}",
                 f"LOCATION:{_ics_escape(slot.location)}",
                 "END:VEVENT",
