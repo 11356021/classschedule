@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>加退選紀錄</h2>
-<p class="text-muted">目前修課中 {{ enrolled_count }} 門，已退選 {{ dropped_count }} 門。退選後不得重新加選同一門課。</p>
+<p class="text-muted">目前修課中 {{ enrolled_count }} 門，候補中 {{ waitlisted_count }} 門，已退選 {{ dropped_count }} 門。退選後仍可重新加選同一門課。</p>
 <table class="table table-striped align-middle">
     <thead>
-        <tr><th>學期</th><th>課程</th><th>學分</th><th>教師</th><th>狀態</th><th>加選時間</th><th>退選時間</th></tr>
+        <tr><th>學期</th><th>課程</th><th>學分</th><th>教師</th><th>狀態</th><th>加選／候補時間</th><th>退選／變更時間</th></tr>
     </thead>
     <tbody>
     {% for e in enrollments %}
@@ -16,11 +16,13 @@
             <td>
                 {% if e.status == "ENROLLED" %}
                     <span class="badge bg-success">修課中</span>
+                {% elif e.status == "WAITLISTED" %}
+                    <span class="badge bg-warning text-dark">候補中</span>
                 {% else %}
                     <span class="badge bg-secondary">已退選</span>
                 {% endif %}
             </td>
-            <td>{{ e.enrolled_at|date:"Y-m-d H:i" }}</td>
+            <td>{% if e.status == "WAITLISTED" %}{{ e.waitlisted_at|date:"Y-m-d H:i" }}{% else %}{{ e.enrolled_at|date:"Y-m-d H:i" }}{% endif %}</td>
             <td>
                 {% if e.dropped_at %}{{ e.dropped_at|date:"Y-m-d H:i" }}{% else %}-{% endif %}
             </td>

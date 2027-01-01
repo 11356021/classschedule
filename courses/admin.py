@@ -5,7 +5,9 @@ from .models import Course, Section, Semester, TimeSlot
 
 @admin.register(Semester)
 class SemesterAdmin(admin.ModelAdmin):
-    list_display = ("name", "is_active", "enroll_start", "enroll_end")
+    list_display = (
+        "name", "is_active", "start_date", "end_date", "enroll_start", "enroll_end",
+    )
     list_filter = ("is_active",)
 
 

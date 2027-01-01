@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+    <div>
+        <h2 class="mb-1">通知中心</h2>
+        <p class="text-muted mb-0">未讀 {{ unread_count }} 則，共 {{ notices|length }} 則通知。</p>
+    </div>
+    {% if unread_count %}
+        <form action="{% url 'notices' %}" method="post">
+            {% csrf_token %}
+            <input type="hidden" name="mark_all" value="1">
+            <button class="btn btn-outline-secondary btn-sm">全部標記為已讀</button>
+        </form>
+    {% endif %}
+</div>
+
+<div class="list-group shadow-sm">
+{% for notice in notices %}
+    <div class="list-group-item{% if not notice.is_read %} list-group-item-warning{% endif %}">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div class="flex-grow-1">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    {% if not notice.is_read %}<span class="badge text-bg-warning">未讀</span>{% endif %}
+                    <span class="badge {% if notice.kind == 'PROMOTED' %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ notice.get_kind_display }}</span>
+                    <span class="text-muted small">{{ notice.created_at|date:"Y-m-d H:i" }}</span>
+                </div>
+                <div>{{ notice.message }}</div>
+            </div>
+            {% if not notice.is_read %}
+                <form action="{% url 'notices' %}" method="post" class="flex-shrink-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="notice_id" value="{{ notice.id }}">
+                    <button class="btn btn-outline-secondary btn-sm">標記已讀</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+{% empty %}
+    <div class="list-group-item text-muted py-4 text-center">目前沒有通知</div>
+{% endfor %}
+</div>
+{% endblock %}

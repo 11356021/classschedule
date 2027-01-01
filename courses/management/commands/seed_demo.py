@@ -212,12 +212,16 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         now = timezone.now()
+        today = timezone.localdate()
+        class_start = today - timedelta(days=today.weekday())
         semester, _ = Semester.objects.update_or_create(
             name=SEMESTER_NAME,
             defaults={
                 "is_active": True,
                 "enroll_start": now - timedelta(days=7),
                 "enroll_end": now + timedelta(days=30),
+                "start_date": class_start,
+                "end_date": class_start + timedelta(weeks=18) - timedelta(days=1),
             },
         )
         other_active = Semester.objects.filter(is_active=True).exclude(pk=semester.pk)

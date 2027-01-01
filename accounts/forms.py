@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import SetPasswordForm, UserCreationForm
+from django.contrib.auth.forms import AuthenticationForm, SetPasswordForm, UserCreationForm
 
 from .models import Profile
 
@@ -20,6 +20,11 @@ class StudentRegistrationForm(UserCreationForm):
         self.fields["username"].label = "帳號"
         self.fields["password1"].label = "密碼"
         self.fields["password2"].label = "確認密碼"
+        self.fields["username"].widget.attrs.update({"autocomplete": "username"})
+        self.fields["student_id"].widget.attrs.update({"autocomplete": "off"})
+        self.fields["email"].widget.attrs.update({"autocomplete": "email"})
+        for field in self.fields.values():
+            field.widget.attrs.setdefault("class", "form-control")
         self.order_fields(["username", "student_id", "email", "password1", "password2"])
 
     def clean_student_id(self):
@@ -68,6 +73,15 @@ class ProfileForm(forms.Form):
         self.user.email = self.cleaned_data["email"]
         self.user.save(update_fields=["email"])
         return self.profile
+
+
+class StyledAuthenticationForm(AuthenticationForm):
+    """登入表單加上 Bootstrap form-control 樣式。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault("class", "form-control")
 
 
 class PasswordChangeWithoutOldForm(SetPasswordForm):

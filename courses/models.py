@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -7,6 +8,13 @@ class Semester(models.Model):
     is_active = models.BooleanField(default=False)
     enroll_start = models.DateTimeField(null=True, blank=True)
     enroll_end = models.DateTimeField(null=True, blank=True)
+    start_date = models.DateField("開始上課日", null=True, blank=True)
+    end_date = models.DateField("結束上課日", null=True, blank=True)
+
+    def clean(self):
+        super().clean()
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": "結束上課日不可早於開始上課日。"})
 
     def __str__(self):
         return self.name

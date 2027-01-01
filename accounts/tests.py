@@ -3,6 +3,7 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from accounts.forms import StyledAuthenticationForm
 from accounts.models import Profile
 
 User = get_user_model()
@@ -50,6 +51,30 @@ class RegistrationTests(TestCase):
         response = self.client.get(reverse("register"))
 
         self.assertRedirects(response, reverse("course_list"))
+
+
+class LoginPageTests(TestCase):
+    def test_login_page_uses_styled_form_and_keeps_next(self):
+        next_url = reverse("my_schedule")
+        response = self.client.get(reverse("login") + "?next=" + next_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "registration/login.html")
+        self.assertIsInstance(response.context["form"], StyledAuthenticationForm)
+        self.assertContains(response, 'class="form-control"')
+        self.assertContains(response, 'name="next" value="' + next_url + '"')
+
+    def test_login_redirects_to_next(self):
+        User.objects.create_user(username="student", password=PASSWORD)
+        next_url = reverse("my_schedule")
+
+        response = self.client.post(reverse("login"), {
+            "username": "student",
+            "password": PASSWORD,
+            "next": next_url,
+        })
+
+        self.assertRedirects(response, next_url)
 
 
 class ProfileViewTests(TestCase):
